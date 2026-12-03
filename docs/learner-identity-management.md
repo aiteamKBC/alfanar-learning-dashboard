@@ -105,7 +105,12 @@ rebuilds roll back membership, archive and audit changes together.
 
 LMS sync captures original rows, preserves owner mappings/archive state, and rebuilds
 the projection in one transaction. An unchanged source does not advance the identity
-version. Disappearance of a merged primary fails safely and requires undo/review.
+version. If a merged primary (or other member) leaves the source while any original of
+its group remains, the group, primary choice and displayed ID are kept unchanged; the
+absent original keeps its last captured name and email alias, and its stored attendance
+and lecture evidence still count for the group. Its stale source enrolments are not
+kept: only rows still in the source load. Only a group whose originals have all left
+the source fails the sync safely for owner undo/review. Nothing is unmerged automatically.
 Teams ingestion matches the original registry, including archived originals, so it
 cannot reactivate archived learners or rewrite owner mappings. Display and delivery
 quorum calculations use the active identity projection. The 23:00 Africa/Cairo timer,

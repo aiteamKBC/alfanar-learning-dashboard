@@ -1,0 +1,22 @@
+# Install only after explicit production deployment approval.
+# Google Sheets (read-only) LMS sync, one run per timer tick. Replaces the never-installed
+# long-running alfanar-sync.service template: install exactly one of the two, never both.
+# Same layout, user and environment as the existing alfanar-teams-discovery.service, which
+# already writes this SQLite database.
+[Unit]
+Description=Alfanar Google Sheets LMS sync (read-only source)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=www-data
+WorkingDirectory=/var/www/alfanar-learning-dashboard/backend
+EnvironmentFile=/var/www/alfanar-learning-dashboard/backend/.env
+UMask=0077
+ExecStart=/var/www/alfanar-learning-dashboard/backend/venv/bin/python manage.py sync_alfanar --source google
+# A failed run keeps the last good dataset and exits non-zero; the next timer tick retries.
+TimeoutStartSec=10min
+NoNewPrivileges=true
+PrivateTmp=true

@@ -1,0 +1,11 @@
+[Unit]
+Description=Alfanar Google Sheets LMS sync every 15 minutes
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+RandomizedDelaySec=60
+Unit=alfanar-lms-sync.service
+
+[Install]
+WantedBy=timers.target
