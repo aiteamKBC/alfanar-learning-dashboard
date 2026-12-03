@@ -1,4 +1,6 @@
 # /etc/systemd/system/alfanar-sync.service  (template)
+# SUPERSEDED for the /var/www production layout by alfanar-lms-sync.service + .timer.
+# Never install both: that would run two schedulers against one database.
 # Exactly ONE scheduler: run this unit on one host only. The command also takes an
 # exclusive lock file, so a second copy exits instead of syncing twice.
 [Unit]

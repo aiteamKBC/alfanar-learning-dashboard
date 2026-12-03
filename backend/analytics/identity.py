@@ -59,7 +59,9 @@ def state():
 def policy():
     rows = list(OriginalLearner.objects.select_related('group').all())
     mapping = {r.source_id: r.group.primary_source_id for r in rows if r.group_id and r.group.active and r.source_id != r.group.primary_source_id}
-    archived = {r.source_id for r in rows if r.archived or not r.in_source}
+    # Absent from the source hides an original, except inside an active owner merge: there its
+    # evidence still belongs to the displayed learner (e.g. a primary that left the export).
+    archived = {r.source_id for r in rows if r.archived or (not r.in_source and not (r.group_id and r.group.active))}
     return mapping, archived
 
 
@@ -77,10 +79,16 @@ def capture_source(tables):
     tables = json.loads(json.dumps(tables, cls=DjangoJSONEncoder))
     raw = normalize(tables)
     snapshot, _ = IdentitySourceSnapshot.objects.get_or_create(sha256=digest(tables), defaults={'tables': tables})
-    active_groups = IdentityGroup.objects.filter(active=True)
-    # An ARM primary is an LMS account, never part of this source.
-    if any(g.primary_source_id not in raw.learners and not is_arm_id(g.primary_source_id) for g in active_groups):
-        raise IdentityError('An approved primary identity disappeared from the source. Undo that merge before retrying sync.')
+    # A primary absent from this export stays the owner's displayed identity while any original
+    # in its group remains: owner decisions are never changed by a sync. Only a group that would
+    # vanish entirely stops the sync for owner review. An ARM primary is an LMS account, never
+    # part of this source.
+    present = set(OriginalLearner.objects.filter(source_id__in=raw.learners, group__active=True)
+                  .values_list('group_id', flat=True))
+    if any(g.pk not in present and not is_arm_id(g.primary_source_id)
+           for g in IdentityGroup.objects.filter(active=True)):
+        raise IdentityError('Every original identity in an approved merge group disappeared from the source. '
+                            'The owner must review that group before sync can continue.')
     OriginalLearner.objects.exclude(source_id__in=raw.learners).update(in_source=False)
     for uid, item in raw.learners.items():
         OriginalLearner.objects.update_or_create(source_id=uid, defaults={**item, 'in_source': True,
@@ -100,6 +108,16 @@ def projection(snapshot, *, identity_policy=None):
     ds.activities = raw.activities
     ds.identities = {uid: {**r, 'canonical_source_id': mapping.get(uid, uid)} for uid, r in raw.identities.items()}
     ds.evidence = {key: {**r, 'canonical_source_id': mapping.get(r['source_learner_id'], r['source_learner_id'])} for key, r in raw.evidence.items()}
+    # Originals of an active merge that are absent from this export keep their last known identity
+    # (name, email alias) while their displayed learner still exists, so the owner's primary keeps
+    # its own identity and its stored attendance/library evidence still resolves.
+    merged = set(mapping) | set(mapping.values())
+    for r in OriginalLearner.objects.filter(source_id__in=merged - set(raw.identities) - set(archived)):
+        canonical = mapping.get(r.source_id, r.source_id)
+        if canonical in ds.learners:
+            ds.identities[r.source_id] = {'name': r.name, 'email': r.email, 'canonical_source_id': canonical}
+            if canonical == r.source_id:
+                ds.learners[canonical] = {'name': r.name, 'email': r.email}
     return ds
 
 
