@@ -7,6 +7,7 @@ import type { FiltersResponse } from '@/api/types'
 import type { LectureDetail, LectureList, LectureParticipant } from '@/api/lectures'
 import { lectureDate, lectureDuration, lectureTime } from '@/api/lectures'
 import Avatar from '@/components/common/Avatar.vue'
+import ExportExcelButton from '@/components/common/ExportExcelButton.vue'
 import FilterSelect from '@/components/common/FilterSelect.vue'
 import Icon from '@/components/common/Icon.vue'
 import StateBlock from '@/components/common/StateBlock.vue'
@@ -76,6 +77,13 @@ const statusStyle: Record<ReturnType<typeof displayAttendance>, string> = {
   present: 'bg-brand-soft text-brand', absent: 'bg-red-50 text-red-700', review: 'bg-amber-50 text-amber-800',
 }
 const attendanceOptions = (['present', 'absent'] as const).map(value => ({ value, label: statusText[value] }))
+// Excel of the selected lecture only. Module/date filters are sent so the server can refuse a
+// lecture that no longer belongs to the current selection; learner rows follow the table filters.
+const exportParams = computed(() => ({
+  course: course.value, from: from.value, to: to.value,
+  attendance: participantAttendance.value, search: participantSearch.value.trim(),
+}))
+const exportReady = computed(() => Boolean(current.value && !detail.loading.value && current.value.id === activeId.value))
 function speakingNote(learner: LectureParticipant) {
   if (learner.speaking_seconds === null) return 'No readable transcript or no unambiguous speaker match for this learner.'
   const basis = learner.speaking_match === 'verified_identity' ? 'Transcript speech attributed through an explicitly verified participant identity.' : 'Estimated transcript duration: exact speaker label matched to one email-identified participant in this lecture.'
@@ -122,7 +130,13 @@ function speakingNote(learner: LectureParticipant) {
               <div class="panel overflow-hidden">
                 <div class="flex flex-wrap items-start justify-between gap-3 border-b border-line p-5">
                   <div><p class="eyebrow">Selected lecture</p><h2 class="font-heading mt-1.5 text-[23px] font-semibold">{{ lectureDate(current.date) }}</h2><p class="mt-1 text-sm text-ink-2">{{ current.course }}</p><p v-if="current.recording_session" class="mt-2 text-xs text-ink-3">{{ current.course_id === null ? 'Archive recording; module and meeting unconfirmed. Time comes from the original recording filename.' : 'Recording session; attendance may be incomplete' }}</p></div>
-                  <span v-if="current.course_id === null" class="rounded-full border border-line bg-subtle px-3 py-1 text-[11px] font-medium text-ink-2">Module unconfirmed</span>
+                  <div class="flex flex-wrap items-start gap-2">
+                    <span v-if="current.course_id === null" class="rounded-full border border-line bg-subtle px-3 py-1 text-[11px] font-medium text-ink-2">Module unconfirmed</span>
+                    <div class="flex flex-col items-end gap-1">
+                      <ExportExcelButton :path="`lectures/${current.id}/export`" :params="exportParams" :disabled="!exportReady" />
+                      <p class="max-w-64 text-right text-[11px] text-ink-3" data-export-scope>This lecture · {{ participants.length }} of {{ current.participants.length }} learners{{ participantAttendance || participantSearch.trim() ? ' (filtered)' : '' }}</p>
+                    </div>
+                  </div>
                 </div>
                 <div v-if="current.course_id !== null" class="grid divide-y divide-line sm:grid-cols-2 sm:divide-x sm:divide-y-0">
                   <div class="p-4"><p class="eyebrow">Present</p><p class="font-heading mt-2 text-xl font-semibold tabular">{{ current.present }}</p></div>

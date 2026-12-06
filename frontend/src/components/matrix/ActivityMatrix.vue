@@ -8,9 +8,10 @@ import { dateTime, duration, KIND_COLOR, KIND_LABEL, pct } from '@/utils/format'
 
 const props = defineProps<{ matrix: Matrix }>()
 
-const kindFilter = ref<Kind | ''>('')
-const recordedOnly = ref(false)
-const search = ref('')
+// Bound by the page so its Excel export uses exactly the filters shown here.
+const kindFilter = defineModel<Kind | ''>('kind', { default: '' })
+const recordedOnly = defineModel<boolean>('recordedOnly', { default: false })
+const search = defineModel<string>('search', { default: '' })
 const expanded = ref<Set<string>>(new Set())
 
 const has = (k: Kind) => props.matrix.kinds.includes(k)
