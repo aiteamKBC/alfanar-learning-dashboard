@@ -16,11 +16,13 @@ api = [
     path("learners", views.learner_list),
     path("lectures", views.lecture_list),
     path("lectures/<uuid:lecture_id>", views.lecture_detail),
+    path("lectures/<uuid:lecture_id>/export", views.lecture_export),
     path("lectures/<uuid:lecture_id>/resources/<int:resource_id>", views.lecture_resource),
     path("learners/export", views.learner_export),
     path("learners/<int:learner_id>", views.learner_detail),
     path("learners/<int:learner_id>/courses", views.learner_courses),
     path("learners/<int:learner_id>/courses/<int:course_id>/matrix", views.learner_module_matrix),
+    path("learners/<int:learner_id>/courses/<int:course_id>/export", views.learner_module_export),
     path("sync/status", views.sync_status),
 ]
 

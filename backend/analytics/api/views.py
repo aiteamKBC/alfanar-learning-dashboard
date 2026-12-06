@@ -223,14 +223,15 @@ def learner_list(request):
     })
 
 
-def _learner_detail(learner_id: int) -> dict:
+def _learner_detail(learner_id: int, arm=None) -> dict:
+    """`arm`: an LMS view already loaded for this request (avoids a second LMS read)."""
     learner = Learner.objects.filter(source_id=learner_id).first()
     if learner is not None:
         detail = metrics.learner_detail(learner)
-        arm = _arm(required=False)
+        arm = arm or _arm(required=False)
         return arm_module.merge_learner_detail(detail, arm, learner_id) if arm else detail
     if configured() and (learner_id > ARM_LEARNER_ID_OFFSET or learner_id in set(lms_links().values())):
-        arm = _arm(required=True)
+        arm = arm or _arm(required=True)
         if arm.standalone(learner_id):
             return arm.learner_detail(learner_id)
     raise Http404
@@ -246,18 +247,39 @@ def learner_courses(request, learner_id: int):
     return Response({"learner_id": learner_id, "courses": _learner_detail(learner_id)["courses"]})
 
 
-@api_view(["GET"])
-def learner_module_matrix(request, learner_id: int, course_id: int):
+def _module_matrix(learner_id: int, course_id: int, arm=None) -> dict:
     if course_id == ARM_COURSE_ID:
-        arm = _arm(required=True)
+        arm = arm or _arm(required=True)
         if learner_id not in arm.by_learner_id:
             raise NotFound()
-        return Response(arm.matrix(learner_id))
+        return arm.matrix(learner_id)
     enrollment = get_object_or_404(
         Enrollment.objects.select_related("learner", "course"),
         learner__source_id=learner_id, course__source_id=course_id,
     )
-    return Response(metrics.module_matrix(enrollment))
+    return metrics.module_matrix(enrollment)
+
+
+@api_view(["GET"])
+def learner_module_matrix(request, learner_id: int, course_id: int):
+    return Response(_module_matrix(learner_id, course_id))
+
+
+@api_view(["GET"])
+def learner_module_export(request, learner_id: int, course_id: int):
+    """Excel of the Learner Details page for one learner/module, with the matrix's current filters.
+
+    Attendance is always complete for the module; only the learning activities are filtered.
+    """
+    from ..page_exports import learner_export
+    activity_type = _choice_param(request, "activity_type", set(ActivityKind.values))
+    recorded_only = request.query_params.get("recorded_only") in ("1", "true")
+    search = (request.query_params.get("search") or "")[:200]
+    arm = _arm(required=True) if course_id == ARM_COURSE_ID else None
+    with transaction.atomic():  # one consistent read of the matrix and its learner summary
+        matrix = _module_matrix(learner_id, course_id, arm)
+        detail = _learner_detail(learner_id, arm)
+    return learner_export(detail, matrix, activity_type=activity_type, recorded_only=recorded_only, search=search)
 
 
 # --- Lecture library ----------------------------------------------------------------------
@@ -340,19 +362,55 @@ def lecture_list(request):
     })
 
 
-@api_view(["GET"])
-def lecture_detail(request, lecture_id):
+def _lecture_detail(lecture_id) -> dict:
     lecture = library.resolve_lecture(lecture_id)
     if lecture is None:
         if configured():
             detail = _arm(required=True).lecture_detail(str(lecture_id))
             if detail is not None:
-                return Response(detail)
+                return detail
         raise Http404
     if lecture.course_source_id is not None and not Enrollment.objects.using('default').filter(course__source_id=lecture.course_source_id).exists():
-        from rest_framework.exceptions import NotFound
         raise NotFound()
-    return Response(library.detail(lecture))
+    return library.detail(lecture)
+
+
+@api_view(["GET"])
+def lecture_detail(request, lecture_id):
+    return Response(_lecture_detail(lecture_id))
+
+
+class LectureSelectionConflict(APIException):
+    status_code = 409
+    default_detail = "The selected lecture no longer matches the current module or date filters. Refresh and try again."
+
+
+@api_view(["GET"])
+def lecture_export(request, lecture_id):
+    """Excel of the one selected lecture, with the participation table's current filters.
+
+    The module/date filters only confirm that the selected lecture is still within the page's
+    selection: a mismatch is refused rather than silently exporting a different lecture.
+    """
+    from ..page_exports import lecture_export as build
+    course = _int_param(request, "course")
+    dates = _lecture_dates(request)
+    attendance = _choice_param(request, "attendance", {"present", "absent"})
+    search = (request.query_params.get("search") or "")[:200]
+    detail = _lecture_detail(lecture_id)
+    if course is not None and detail.get("course_id") != course:
+        raise LectureSelectionConflict()
+    day = detail.get("date")
+    if isinstance(day, str):
+        day = parse_date(day[:10])
+    if dates and (day is None or day < dates.get("from", day) or day > dates.get("to", day)):
+        raise LectureSelectionConflict()
+    label = None
+    if course is not None:
+        label = ARM_TITLE if course == ARM_COURSE_ID else next(
+            (c.display_title for c in Course.objects.filter(source_id=course)), str(course))
+    return build(detail, {"course_label": label, "from": dates.get("from"), "to": dates.get("to"),
+                          "attendance": attendance, "search": search})
 
 
 @api_view(["GET"])

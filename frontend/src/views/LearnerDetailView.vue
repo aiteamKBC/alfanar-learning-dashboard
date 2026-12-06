@@ -1,17 +1,18 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '@/api/client'
-import type { Charts, LearnerDetail, Matrix } from '@/api/types'
+import type { Charts, Kind, LearnerDetail, Matrix } from '@/api/types'
 import { useAsync } from '@/api/useAsync'
 import Avatar from '@/components/common/Avatar.vue'
+import ExportExcelButton from '@/components/common/ExportExcelButton.vue'
 import Icon from '@/components/common/Icon.vue'
 import StateBlock from '@/components/common/StateBlock.vue'
 import KpiCard from '@/components/dashboard/KpiCard.vue'
 import CourseCard from '@/components/learners/CourseCard.vue'
 import ActivityMatrix from '@/components/matrix/ActivityMatrix.vue'
 import LiveSessions from '@/components/matrix/LiveSessions.vue'
-import { dateTime, num, pct } from '@/utils/format'
+import { dateTime, KIND_LABEL, num, pct } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -46,6 +47,23 @@ const lessonsByType = computed(() => {
     }
   return totals
 })
+// Learning Activity Matrix filters, shared with the Excel export (attendance is never filtered).
+const activityKind = ref<Kind | ''>('')
+const recordedOnly = ref(false)
+const activitySearch = ref('')
+// Only the matrix currently displayed for the selected module; never a stale one mid-reload.
+const exportMatrix = computed(() => {
+  const m = matrix.data.value
+  return m && !matrix.loading.value && !matrix.error.value && String(m.course.course_id) === moduleId.value ? m : null
+})
+const exportPath = computed(() => exportMatrix.value
+  ? `learners/${exportMatrix.value.learner.learner_id}/courses/${exportMatrix.value.course.course_id}/export` : '')
+const exportParams = computed(() => ({
+  activity_type: activityKind.value, recorded_only: recordedOnly.value, search: activitySearch.value.trim(),
+}))
+const exportHint = computed(() => exportMatrix.value
+  ? `${exportMatrix.value.course.title} · ${activityKind.value ? KIND_LABEL[activityKind.value] : 'All activities'} · full attendance`
+  : 'Select a module to export')
 const materialsSub = computed(() => Object.entries(lessonsByType.value).filter(([, v]) => v.known).map(([k, v]) => `${k} ${v.completed}/${v.known}`).join(' · '))
 </script>
 
@@ -81,6 +99,10 @@ const materialsSub = computed(() => Object.entries(lessonsByType.value).filter((
                 <dd class="mt-1 inline-flex items-center gap-1.5 text-[13px] font-medium"><Icon name="clock" :size="14" />{{ dateTime(s.last_activity, false) }}</dd>
               </div>
             </dl>
+            <div class="flex w-full flex-col items-end gap-1 sm:w-auto">
+              <ExportExcelButton variant="light" :path="exportPath" :params="exportParams" :disabled="!exportMatrix" />
+              <p class="max-w-64 text-right text-[11px] text-blue-100/75" data-export-scope>{{ exportHint }}</p>
+            </div>
           </div>
         </header>
 
@@ -124,7 +146,7 @@ const materialsSub = computed(() => Object.entries(lessonsByType.value).filter((
               </div>
               <LiveSessions :attendance="matrix.data.value.attendance" :module="moduleFacts.data.value?.module_progress.find((m) => m.course_id === matrix.data.value?.course.course_id)" :definition="defs.attendance" class="mb-4" />
               <StateBlock :empty="matrix.data.value.rows.length === 0" empty-title="No activities recorded for this module" empty-text="The export contains no quizzes, lessons or assignments for this module.">
-                <ActivityMatrix :matrix="matrix.data.value" />
+                <ActivityMatrix v-model:kind="activityKind" v-model:recorded-only="recordedOnly" v-model:search="activitySearch" :matrix="matrix.data.value" />
               </StateBlock>
             </template>
           </StateBlock>
